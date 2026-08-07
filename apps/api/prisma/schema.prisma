@@ -1,0 +1,516 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum Role {
+  USER
+  EDITOR
+  MODERATOR
+  ADMIN
+}
+
+enum AnimeType {
+  TV
+  MOVIE
+  OVA
+  ONA
+  SPECIAL
+}
+
+enum AnimeStatus {
+  ONGOING
+  COMPLETED
+  UPCOMING
+  CANCELLED
+}
+
+enum Season {
+  WINTER
+  SPRING
+  SUMMER
+  FALL
+}
+
+enum WatchStatus {
+  WATCHING
+  COMPLETED
+  ON_HOLD
+  DROPPED
+  PLANNED
+}
+
+enum NotificationType {
+  NEW_EPISODE
+  SYSTEM
+  FOLLOW
+  ACHIEVEMENT
+  COMMENT_REPLY
+  REVIEW_REPLY
+}
+
+// ============================================================
+// Users & Auth
+// ============================================================
+
+model User {
+  id            String     @id @default(cuid())
+  email         String     @unique
+  username      String     @unique
+  passwordHash  String?
+  avatar        String?
+  bio           String?
+  role          Role       @default(USER)
+  emailVerified Boolean    @default(false)
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret String?
+  isBlocked     Boolean    @default(false)
+  profilePublic Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  provider       String? // "local" | "google" | "github" | "discord"
+  providerId     String?
+
+  watchHistory   WatchHistory[]
+  bookmarks      Bookmark[]
+  ratings        Rating[]
+  reviews        Review[]
+  comments       Comment[]
+  notifications  Notification[]
+  achievements   UserAchievement[]
+  loginLogs      LoginLog[]
+  refreshTokens  RefreshToken[]
+  posts          Post[]
+  likes          CommentLike[]
+  follows        Follower[]  @relation("Following")
+  followers      Follower[]  @relation("Followers")
+
+  @@index([username])
+  @@index([role])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  device    String?
+  ip        String?
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model LoginLog {
+  id        String   @id @default(cuid())
+  userId    String
+  provider  String
+  ip        String?
+  device    String?
+  success   Boolean
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ============================================================
+// Content — Anime & Episodes
+// ============================================================
+
+model Anime {
+  id                 String       @id @default(cuid())
+  slug               String       @unique
+  title              String
+  titleEnglish       String?
+  titleJapanese      String?
+  synopsis           String       @db.Text
+  poster             String?
+  cover              String?
+  banner             String?
+  trailerUrl         String?
+  type               AnimeType    @default(TV)
+  status             AnimeStatus  @default(ONGOING)
+  season             Season?
+  year               Int
+  releaseDate        DateTime?
+  durationPerEpisode Int          @default(24) // minutes
+  rating             Float        @default(0)
+  ratingCount        Int          @default(0)
+  views              BigInt       @default(0)
+  popularity         Int          @default(0)
+  trendingScore      Float        @default(0)
+  source             String? // MANGA | NOVEL | ORIGINAL | GAME ...
+  director           String?
+  isFeatured         Boolean      @default(false)
+  isHidden           Boolean      @default(false)
+  isArchived         Boolean      @default(false)
+  pinned             Boolean      @default(false)
+  publishedAt        DateTime?
+  scheduledAt        DateTime?
+  countries          String[]     @default([])
+  languages          String[]     @default([])
+  tags               String[]     @default([])
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  genres             AnimeGenre[]
+  studio             Studio?      @relation(fields: [studioId], references: [id])
+  studioId           String?
+  episodes           Episode[]
+  characters         AnimeCharacter[]
+  reviews            Review[]
+  ratings            Rating[]
+  comments           Comment[]
+  bookmarks          Bookmark[]
+  watchHistory       WatchHistory[]
+  media              Media[]
+  recommendations    Recommendation[]  @relation("FromAnime")
+  recommendedBy      Recommendation[]  @relation("ToAnime")
+
+  @@index([status, type])
+  @@index([year])
+  @@index([popularity])
+  @@index([rating])
+  @@index([views])
+  @@index([title])
+  @@index([slug])
+}
+
+model Episode {
+  id          String   @id @default(cuid())
+  animeId     String
+  number      Int
+  title       String
+  synopsis    String?  @db.Text
+  thumbnail   String?
+  duration    Int      @default(0) // seconds
+  filler      Boolean  @default(false)
+  recap       Boolean  @default(false)
+  releasedAt  DateTime @default(now())
+  scheduledAt DateTime?
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  anime       Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  servers     Server[]
+  subtitles   Subtitle[]
+  watchHistory WatchHistory[]
+
+  @@unique([animeId, number])
+  @@index([animeId, published])
+}
+
+model Server {
+  id        String   @id @default(cuid())
+  episodeId String
+  name      String // "Mega", "Streamtape", "HLS", ...
+  url       String?
+  priority  Int      @default(0)
+  isActive  Boolean  @default(true)
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId])
+}
+
+model Subtitle {
+  id        String   @id @default(cuid())
+  episodeId String
+  language  String
+  url       String
+  format    String   @default("vtt")
+  isDefault Boolean  @default(false)
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId])
+}
+
+model Media {
+  id        String   @id @default(cuid())
+  animeId   String
+  kind      String // POSTER | COVER | BANNER | SCREENSHOT | TRAILER | VIDEO
+  url       String
+  mimeType  String?
+  size      BigInt?
+  width     Int?
+  height    Int?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  anime     Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+
+  @@index([animeId, kind])
+}
+
+// ============================================================
+// Taxonomy — Genres, Studios, Characters, Voice Actors
+// ============================================================
+
+model Genre {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  slug      String       @unique
+  anime     AnimeGenre[]
+
+  @@index([slug])
+}
+
+model AnimeGenre {
+  animeId String
+  genreId String
+  anime   Anime @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  genre   Genre @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([animeId, genreId])
+  @@index([genreId])
+}
+
+model Studio {
+  id      String          @id @default(cuid())
+  name    String          @unique
+  slug    String          @unique
+  country String?
+  founded Int?
+  anime   Anime[]
+
+  @@index([slug])
+}
+
+model Character {
+  id        String             @id @default(cuid())
+  name      String
+  image     String?
+  bio       String?
+  anime     AnimeCharacter[]
+
+  @@index([name])
+}
+
+model VoiceActor {
+  id        String             @id @default(cuid())
+  name      String
+  image     String?
+  language  String             @default("Japanese")
+  characters VoiceActorCharacter[]
+
+  @@index([name])
+}
+
+model AnimeCharacter {
+  id           String   @id @default(cuid())
+  animeId      String
+  characterId  String
+  role         String @default("MAIN") // MAIN | SUPPORTING | MINOR
+  sortOrder    Int    @default(0)
+  anime        Anime      @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  character    Character  @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  voiceActors  VoiceActorCharacter[]
+
+  @@unique([animeId, characterId])
+  @@index([characterId])
+}
+
+model VoiceActorCharacter {
+  voiceActorId   String
+  animeCharacterId String
+  voiceActor     VoiceActor @relation(fields: [voiceActorId], references: [id], onDelete: Cascade)
+  animeCharacter AnimeCharacter @relation(fields: [animeCharacterId], references: [id], onDelete: Cascade)
+
+  @@id([voiceActorId, animeCharacterId])
+}
+
+// ============================================================
+// Social — Reviews, Ratings, Comments
+// ============================================================
+
+model Review {
+  id        String   @id @default(cuid())
+  animeId   String
+  userId    String
+  title     String?
+  body      String   @db.Text
+  score     Int
+  likes     Int      @default(0)
+  dislikes  Int      @default(0)
+  isSpoiler Boolean  @default(false)
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  anime     Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([animeId, userId])
+  @@index([animeId, score])
+}
+
+model Rating {
+  id        String   @id @default(cuid())
+  animeId   String
+  userId    String
+  score     Int // 1-10
+  createdAt DateTime @default(now())
+  anime     Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([animeId, userId])
+  @@index([animeId])
+}
+
+model Comment {
+  id         String   @id @default(cuid())
+  animeId    String
+  userId     String
+  parentId   String?
+  body       String   @db.Text
+  isSpoiler  Boolean  @default(false)
+  likes      Int      @default(0)
+  dislikes   Int      @default(0)
+  replyCount Int      @default(0)
+  hidden     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  anime      Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent     Comment?  @relation("Replies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    Comment[] @relation("Replies")
+  likesBy    CommentLike[]
+
+  @@index([animeId, createdAt])
+}
+
+model CommentLike {
+  userId    String
+  commentId String
+  value     Int // 1 like, -1 dislike
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, commentId])
+}
+
+// ============================================================
+// User activity — History, Bookmarks, Watch Later
+// ============================================================
+
+model WatchHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  animeId   String
+  episodeId String
+  position  Int      @default(0) // seconds
+  duration  Int      @default(0)
+  completed Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  anime     Anime    @relation(fields: [animeId], references: [id], onDelete: Cascade)
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, episodeId])
+  @@index([userId, updatedAt])
+}
+
+model Bookmark {
+  id         String      @id @default(cuid())
+  userId     String
+  animeId    String
+  status     WatchStatus @default(PLANNED)
+  createdAt  DateTime    @default(now())
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  anime      Anime       @relation(fields: [animeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, animeId])
+  @@index([userId, status])
+}
+
+// ============================================================
+// Recommendations & Followers
+// ============================================================
+
+model Recommendation {
+  id           String   @id @default(cuid())
+  fromAnimeId  String
+  toAnimeId    String
+  weight       Int      @default(50)
+  createdAt    DateTime @default(now())
+  fromAnime    Anime    @relation("FromAnime", fields: [fromAnimeId], references: [id], onDelete: Cascade)
+  toAnime      Anime    @relation("ToAnime", fields: [toAnimeId], references: [id], onDelete: Cascade)
+
+  @@unique([fromAnimeId, toAnimeId])
+}
+
+model Follower {
+  id         String   @id @default(cuid())
+  followerId String
+  followingId String
+  createdAt  DateTime @default(now())
+  follower   User     @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  following  User     @relation("Followers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+}
+
+// ============================================================
+// Notifications & Achievements
+// ============================================================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String?
+  link      String?
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model Achievement {
+  id         String            @id @default(cuid())
+  code       String            @unique
+  name       String
+  description String
+  icon       String?
+  users      UserAchievement[]
+}
+
+model UserAchievement {
+  userId        String
+  achievementId String
+  earnedAt      DateTime @default(now())
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement  @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@id([userId, achievementId])
+}
+
+// ============================================================
+// Social posts (news / announcements)
+// ============================================================
+
+model Post {
+  id        String   @id @default(cuid())
+  authorId  String
+  title     String
+  body      String   @db.Text
+  kind      String   @default("NEWS") // NEWS | ANNOUNCEMENT | BLOG
+  published Boolean  @default(true)
+  publishedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([kind, published])
+}
